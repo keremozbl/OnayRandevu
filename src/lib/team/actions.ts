@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireTenant } from "@/lib/auth/session";
+import { addDays, zonedTimeToUtc } from "@/lib/domain/time";
 import { createClient } from "@/lib/supabase/server";
 import type { Enums } from "@/lib/supabase/types";
 
@@ -328,4 +329,108 @@ export async function updateRoleAction(
   revalidatePath("/app/ekip/roller");
   revalidatePath(`/app/ekip/roller/${role.id}`);
   redirect(`/app/ekip/roller?vurgu=${role.id}&kaydedildi=1`);
+}
+
+// ---------------------------------------------------------------------------
+// İzinler / kapalı zaman (time_off)
+//
+// Kaynağın belirli bir tarihte/aralıkta kapalı olması. Uygunluk motoru bu
+// satırları zaten çıkarıyor (availability.ts); burada yalnızca yazma yolu var.
+// Saatler kurumun zaman diliminde girilir, UTC'ye çevrilip `timestamptz` olarak
+// yazılır (Kural 6). Yetki RLS'te: insert/delete `resource.manage` ister.
+// ---------------------------------------------------------------------------
+
+export type TimeOffState = { error?: string };
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+const timeOffSchema = z.object({
+  resource_id: z.uuid("Kaynak bulunamadı"),
+  from: z.string().regex(YMD, "Başlangıç tarihi seçin"),
+  to: z.union([z.string().regex(YMD), z.literal("")]).optional(),
+  all_day: z.string().optional(),
+  start_time: z.union([z.string().regex(HHMM), z.literal("")]).optional(),
+  end_time: z.union([z.string().regex(HHMM), z.literal("")]).optional(),
+  reason: z.string().trim().max(200).optional(),
+});
+
+export async function addTimeOffAction(
+  _prev: TimeOffState,
+  formData: FormData,
+): Promise<TimeOffState> {
+  const { active } = await requireTenant();
+
+  const parsed = timeOffSchema.safeParse({
+    resource_id: formData.get("resource_id"),
+    from: formData.get("from"),
+    to: formData.get("to") ?? "",
+    all_day: formData.get("all_day") ?? undefined,
+    start_time: formData.get("start_time") ?? "",
+    end_time: formData.get("end_time") ?? "",
+    reason: formData.get("reason") ?? "",
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  const input = parsed.data;
+
+  const tz = active.tenant.timezone;
+  const from = input.from;
+  // Bitiş tarihi boş ya da başlangıçtan önceyse tek güne indir.
+  const to = input.to && input.to >= from ? input.to : from;
+  const allDay = input.all_day === "on";
+
+  let startsAt: Date;
+  let endsAt: Date;
+
+  if (allDay) {
+    // Gün sınırı yerele göre: başlangıç günün 00:00'ı, bitiş son günün ertesi 00:00'ı.
+    startsAt = zonedTimeToUtc(from, "00:00", tz);
+    endsAt = zonedTimeToUtc(addDays(to, 1), "00:00", tz);
+  } else {
+    if (!input.start_time || !input.end_time) {
+      return { error: "Saat aralığı için başlangıç ve bitiş saatini girin." };
+    }
+    if (input.end_time <= input.start_time) {
+      return { error: "Bitiş saati başlangıçtan sonra olmalı." };
+    }
+    // Saatli izin tek gün içindir; çok günlü kapatma için "tüm gün" kullanılır.
+    startsAt = zonedTimeToUtc(from, input.start_time, tz);
+    endsAt = zonedTimeToUtc(from, input.end_time, tz);
+  }
+
+  if (endsAt <= startsAt) return { error: "Bitiş başlangıçtan sonra olmalı." };
+
+  const supabase = await createClient();
+  const { error } = await supabase.from("time_off").insert({
+    tenant_id: active.tenant.id,
+    resource_id: input.resource_id,
+    starts_at: startsAt.toISOString(),
+    ends_at: endsAt.toISOString(),
+    reason: input.reason ? input.reason : null,
+  });
+
+  if (error) {
+    if (error.code === "42501") {
+      return { error: "İzin ekleme yetkiniz yok. Bu işlem `resource.manage` izni ister." };
+    }
+    return { error: `İzin eklenemedi: ${error.message}` };
+  }
+
+  revalidatePath(`/app/ekip/kaynak/${input.resource_id}`);
+  revalidatePath("/app");
+  return {};
+}
+
+/** İzin siler. Basit form action — id ve dönülecek kaynak formdan gelir. */
+export async function deleteTimeOffAction(formData: FormData): Promise<void> {
+  await requireTenant();
+  const id = z.uuid().safeParse(formData.get("id"));
+  const resourceId = z.uuid().safeParse(formData.get("resource_id"));
+  if (!id.success || !resourceId.success) return;
+
+  const supabase = await createClient();
+  await supabase.from("time_off").delete().eq("id", id.data);
+
+  revalidatePath(`/app/ekip/kaynak/${resourceId.data}`);
+  revalidatePath("/app");
 }

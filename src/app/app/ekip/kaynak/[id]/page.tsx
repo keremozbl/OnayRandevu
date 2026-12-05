@@ -5,9 +5,10 @@ import { notFound } from "next/navigation";
 import { requireTenant } from "@/lib/auth/session";
 import { RESOURCE_KIND_LABELS } from "@/lib/scheduling/status";
 import { updateResourceAction } from "@/lib/team/actions";
-import { loadBranches, loadTeamResource } from "@/lib/team/queries";
+import { loadBranches, loadTeamResource, loadTimeOff } from "@/lib/team/queries";
 
 import { ResourceForm } from "../../resource-form";
+import { TimeOffSection } from "../../time-off-section";
 
 export const metadata: Metadata = { title: "Kaynak" };
 
@@ -15,9 +16,10 @@ export default async function KaynakPage({ params }: { params: Promise<{ id: str
   const { active } = await requireTenant();
   const { id } = await params;
 
-  const [resource, branches] = await Promise.all([
+  const [resource, branches, timeOff] = await Promise.all([
     loadTeamResource(active.tenant.id, id),
     loadBranches(active.tenant.id),
+    loadTimeOff(active.tenant.id, id),
   ]);
   if (!resource) notFound();
 
@@ -64,6 +66,12 @@ export default async function KaynakPage({ params }: { params: Promise<{ id: str
         submitLabel="Değişiklikleri Kaydet"
         pendingLabel="Kaydediliyor…"
         cancelHref="/app/ekip"
+      />
+
+      <TimeOffSection
+        resourceId={resource.id}
+        timeZone={active.tenant.timezone}
+        entries={timeOff}
       />
     </div>
   );
