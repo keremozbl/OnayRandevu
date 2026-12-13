@@ -134,9 +134,22 @@ as $$
   -- ayrıştırır ve satırlar uuid[] olduğu için `uuid = uuid[]` hatası verir.
   -- `unnest` ile satırlara açmak hem tip olarak doğru hem de uncorrelated
   -- alt sorgu olduğu için planlayıcı tarafından bir kez hesaplanır.
-  select _tenant   = any (select unnest(private.tenants_with(_perm)))
+  select (
+         _tenant   = any (select unnest(private.tenants_with(_perm)))
       or _branch   = any (select unnest(private.branches_with(_perm)))
-      or _resource = any (select unnest(private.resources_with(_perm)));
+      or _resource = any (select unnest(private.resources_with(_perm)))
+     )
+     -- Arşiv (suspended/cancelled) kurumda panel SALT-OKUNUR: okuma izinleri
+     -- (`*.read`) açık kalır, yazma/yönetim izinleri reddedilir. Deneme bitince
+     -- kullanıcı girer, geçmişini görür ama işlem yapamaz. Kilit DB'de, arayüzde
+     -- değil (Kural 3) — buton gizlemek yetmez, API'ye istek atılınca da yazamaz.
+     and (
+       _perm like '%.read'
+       or not exists (
+         select 1 from public.tenants t
+         where t.id = _tenant and t.status in ('suspended', 'cancelled')
+       )
+     );
 $$;
 
 -- -----------------------------------------------------------------------------

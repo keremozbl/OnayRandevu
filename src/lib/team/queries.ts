@@ -184,6 +184,39 @@ export async function loadBranches(tenantId: string): Promise<BranchOption[]> {
   return data ?? [];
 }
 
+export type TimeOffEntry = {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  reason: string | null;
+};
+
+/**
+ * Bir kaynağın güncel ve ileri tarihli izinleri (kapalı zamanları). Geçmiş
+ * izinler yönetilecek bir şey değil; `ends_at >= now` ile elenir. Satırlar
+ * `time_off_read` politikasıyla (üyelik) gelir; yazma `resource.manage` ister.
+ */
+export async function loadTimeOff(
+  tenantId: string,
+  resourceId: string,
+): Promise<TimeOffEntry[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("time_off")
+    .select("id, starts_at, ends_at, reason")
+    .eq("tenant_id", tenantId)
+    .eq("resource_id", resourceId)
+    .gte("ends_at", new Date().toISOString())
+    .order("starts_at", { ascending: true })
+    .limit(100);
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    reason: row.reason,
+  }));
+}
+
 export type PermissionScope = Enums<"permission_scope">;
 
 export type PermissionRow = {

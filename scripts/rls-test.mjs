@@ -216,6 +216,24 @@ try {
   check(afterUndo?.cancelled_at === null && afterUndo?.cancelled_by === null,
     "iptal geri alınınca iz kalmıyor", "iptal izi kaldı");
 
+  console.log("\n[10b] Arşiv kurum SALT-OKUNUR — deneme bitince gir, gör, yazma");
+  await admin.from("tenants").update({ status: "suspended" }).eq("id", tenantId);
+  // Okuma: geçmiş veri hâlâ görünmeli
+  const { data: roCustomers } = await a.client.from("customers").select("id");
+  check((roCustomers?.length ?? 0) > 0, "salt-okunur: geçmiş veriyi görüyor", "salt-okunur: VERİ GÖRÜNMÜYOR");
+  // Yazma (INSERT): with check reddeder → hata döner
+  const roStart = new Date(Date.now() + 10 * 86400000); roStart.setUTCHours(6, 0, 0, 0);
+  const { error: roInsert } = await a.client.from("appointments")
+    .insert({ ...base, customer_id: cust.id, starts_at: roStart.toISOString(),
+              ends_at: new Date(roStart.getTime() + s.duration_min * 60000).toISOString() });
+  check(Boolean(roInsert), `salt-okunur: randevu yazılamıyor (${roInsert?.code})`, "ARŞİV KURUMDA RANDEVU YAZILDI");
+  // Yazma (UPDATE): using reddeder → hata YOK, 0 satır etkilenir (RLS tuzağı)
+  const { data: roUpdated } = await a.client.from("customers")
+    .update({ full_name: "Olmamalı" }).eq("id", cust.id).select("id");
+  check((roUpdated?.length ?? 0) === 0, "salt-okunur: hasta düzenlenemiyor (0 satır)",
+    `ARŞİVDE ${roUpdated?.length} HASTA DÜZENLENDİ`);
+  await admin.from("tenants").update({ status: "trial" }).eq("id", tenantId);
+
   console.log("\n[11] Tıbbi not ayrı izin");
   const { error: mnErr } = await a.client.from("customer_medical_notes")
     .insert({ tenant_id: tenantId, customer_id: cust.id, resource_id: r.id, branch_id: r.branch_id, body: "test" });

@@ -114,17 +114,13 @@ export const requireTenant = cache(async function requireTenant() {
   const active =
     memberships.find((m) => m.tenant_id === selected) ?? memberships[0];
 
-  // Arşiv engeli: askıya alınan ya da kapatılan kurum panele SOKMAZ — veri
-  // DB'de durur, hiçbir sorgu atılmaz, kurum durumu geri alınınca olduğu gibi
-  // döner. Destek-girişi (impersonation) bunun İSTİSNASI: platform yöneticisi
-  // askıdaki kuruma destek için girebilmeli. /askida kök düzeyde (AppLayout
-  // dışında) olduğu için yönlendirme döngüsü oluşmaz.
-  if (
-    !active.is_impersonation &&
-    (active.tenant.status === "suspended" || active.tenant.status === "cancelled")
-  ) {
-    redirect("/askida");
-  }
+  // Arşiv = SALT-OKUNUR. Askıya alınan/kapatılan kurum (deneme bitince) panele
+  // GİRER ve geçmiş verisini görür, ama yazamaz. Kilit DB'de: private.allows()
+  // okuma dışı her izni arşiv kurumda reddeder (35_access). Burada yalnız
+  // arayüze bayrak veriyoruz — şerit çizmek ve butonları kapatmak için; asıl
+  // engel değil. Durum geri alınınca kurum olduğu gibi döner.
+  const readOnly =
+    active.tenant.status === "suspended" || active.tenant.status === "cancelled";
 
-  return { user, memberships, active };
+  return { user, memberships, active, readOnly };
 });

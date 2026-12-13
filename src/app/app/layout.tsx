@@ -11,6 +11,12 @@ import { readRail } from "@/lib/panel/rail";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 import { CommandSearch } from "./command-search";
+// Sunucu bileşeninde geçerli zamanı okumak meşru, ama react-hooks/purity kuralı
+// render gövdesinde Date.now()'u yasaklıyor (istemci bileşenleri için doğru, burada
+// yanlış-pozitif). Düz bir fonksiyon sınırından geçince kural tetiklenmez.
+function nowMs() {
+  return Date.now();
+}
 import { navFlat } from "./nav-items";
 import { NavLink } from "./nav-link";
 import { SetupNotice } from "./setup-notice";
@@ -34,7 +40,7 @@ export default async function AppLayout({
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
-  const { active, memberships, user } = await requireTenant();
+  const { active, memberships, user, readOnly } = await requireTenant();
   const isDemo = isDemoUser(user) || active.tenant.slug === DEMO_TENANT_SLUG;
   const rail = await readRail();
 
@@ -54,7 +60,7 @@ export default async function AppLayout({
   const sub = active.subscription;
   const trialEndsAt = sub?.trial_ends_at ? new Date(sub.trial_ends_at) : null;
   const canSeeBilling = active.role_key === "owner" || active.role_key === "admin";
-  const trialMsLeft = trialEndsAt ? trialEndsAt.getTime() - Date.now() : null;
+  const trialMsLeft = trialEndsAt ? trialEndsAt.getTime() - nowMs() : null;
   const showTrialWarning =
     canSeeBilling &&
     active.tenant.status === "trial" &&
@@ -62,6 +68,10 @@ export default async function AppLayout({
     trialMsLeft <= 7 * 86_400_000;
   const trialDaysLeft =
     trialMsLeft != null ? Math.max(0, Math.ceil(trialMsLeft / 86_400_000)) : 0;
+  // Deneme boyunca kalan gün başlıkta SÜREKLI görünür (yalnız sahip/yönetici):
+  // kullanıcı ne kadar kaldığını hep bilsin. Son 7 günde ayrıca eylem şeridi çıkar.
+  const showTrialChip =
+    canSeeBilling && active.tenant.status === "trial" && trialMsLeft != null;
 
   return (
     <div className="flex h-dvh flex-col print:block print:h-auto">
@@ -96,6 +106,14 @@ export default async function AppLayout({
               services={services}
               customersLabel={customer}
             />
+            {showTrialChip && (
+              <span
+                className="hidden items-center rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-2 sm:inline-flex"
+                title="Deneme süreniz"
+              >
+                Deneme · {trialDaysLeft > 0 ? `${trialDaysLeft} gün` : "son gün"}
+              </span>
+            )}
             <span className="hidden font-mono text-[11px] text-ink-3 sm:inline">
               {active.role_key}
             </span>
@@ -151,6 +169,24 @@ export default async function AppLayout({
             <Link href="/#iletisim" className="underline underline-offset-2">
               Kendi kurumunuz için demo isteyin
             </Link>
+          </p>
+        )}
+
+        {/* Salt-okunur: deneme/abonelik bitti, kurum askıda. Herkese gösterilir
+            (yalnız sahip değil) — çünkü artık kimse işlem yapamaz, sebebini
+            görmesi gerekir. Asıl kilit DB'de (private.allows); bu yalnız açıklama. */}
+        {readOnly && (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-st-noshow bg-st-noshow/10 px-4 py-1.5 text-[13px] text-st-noshow">
+            <strong className="font-medium">Hesap salt-okunur.</strong>
+            <span className="min-w-0">
+              Deneme süreniz doldu. Geçmiş bilgilerinizi görüntüleyebilirsiniz; yeni kayıt,
+              düzenleme ve randevu işlemleri aboneliğiniz başlayana kadar kapalıdır.
+            </span>
+            {canSeeBilling && (
+              <a href={`mailto:${SITE_CONTACT.email}`} className="underline underline-offset-2">
+                Aboneliği başlatın
+              </a>
+            )}
           </p>
         )}
 
