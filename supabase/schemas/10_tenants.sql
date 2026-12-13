@@ -84,7 +84,7 @@ set search_path = ''
 as $$
 begin
   insert into public.tenant_subscriptions (tenant_id, plan, trial_ends_at)
-  values (new.id, 'tek_uzman', now() + interval '14 days')
+  values (new.id, 'tek_uzman', now() + interval '45 days')
   on conflict (tenant_id) do nothing;
   return new;
 end;
